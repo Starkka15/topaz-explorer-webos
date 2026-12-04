@@ -66,7 +66,7 @@ enyo.kind({
 	components: [
 		{name: "user", kind: "Input", autoCapitalize: "lowercase", autocorrect: false, spellcheck: false,
 			hint: "Name (or DOMAIN\\name)", onkeydown: "keyDown"},
-		{name: "pass", kind: "PasswordInput", hint: "Password", onkeydown: "keyDown"},
+		{name: "pass", kind: "PasswordInput", revealable: true, hint: "Password", onkeydown: "keyDown"},
 		{name: "problem", className: "fm-dialog-problem", showing: false},
 		{kind: "HFlexBox", className: "fm-dialog-buttons", components: [
 			{kind: "Button", caption: "Cancel", flex: 1, onclick: "cancelClick"},
