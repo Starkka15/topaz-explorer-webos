@@ -6,7 +6,7 @@ enyo.kind({
 	className: "fm-app",
 	components: [
 		{kind: "ApplicationEvents", onBack: "backGesture", onWindowParamsChange: "windowParamsChanged",
-			onWindowActivated: "windowActivated"},
+			onWindowActivated: "windowActivated", onKeydown: "keyDown"},
 		{name: "svc", kind: "FM.Service"},
 		{name: "accountResult", kind: "CrossAppResult"},
 
@@ -36,20 +36,35 @@ enyo.kind({
 							{name: "searchNote", flex: 1, className: "fm-one-line"},
 							{name: "deep", kind: "Button", caption: "Search Subfolders", onclick: "deepSearch"}
 						]},
-						{name: "files", kind: "FM.FileView", flex: 1, onOpen: "openEntry", onSelection: "selectionChanged",
-							onSort: "sortPicked"}
+						// One panel, or two side by side as in Total Commander (see "two panels" below).
+						// Each panel has its own folder; the actions act on the one last touched.
+						{kind: "HFlexBox", flex: 1, components: [
+							{name: "panelA", kind: "VFlexBox", flex: 1, className: "fm-panel", onmousedown: "panelTouched", components: [
+								{name: "headA", className: "fm-panel-head fm-one-line", showing: false},
+								{name: "filesA", kind: "FM.FileView", flex: 1, onOpen: "openEntry", onSelection: "selectionChanged",
+									onSort: "sortPicked"}
+							]},
+							{name: "panelB", kind: "VFlexBox", flex: 1, className: "fm-panel fm-panel-b", onmousedown: "panelTouched",
+								showing: false, components: [
+									{name: "headB", className: "fm-panel-head fm-one-line"},
+									{name: "filesB", kind: "FM.FileView", flex: 1, onOpen: "openEntry", onSelection: "selectionChanged",
+										onSort: "sortPicked"}
+								]}
+						]}
 					]}
 				]},
 
 				// The bar when nothing is selected...
 				{name: "bar", kind: "HFlexBox", align: "center", className: "fm-bottom", components: [
 					{name: "foldersBtn", kind: "Button", caption: "Folders", className: "enyo-button-dark", onclick: "toggleTree"},
+					{name: "swapBtn", kind: "Button", caption: "Swap", className: "enyo-button-dark", onclick: "swapPanels", showing: false},
 					{name: "newBtn", kind: "Button", caption: "New Folder", className: "enyo-button-dark", onclick: "newFolder"},
 					{name: "paste", kind: "Button", caption: "Paste", className: "enyo-button-blue", onclick: "paste", showing: false},
 					{name: "status", flex: 1, className: "fm-status"},
 					{kind: "Button", caption: "Select", className: "enyo-button-dark", onclick: "selectClick"},
 					{name: "sortBtn", kind: "Button", caption: "Sort", className: "enyo-button-dark", onclick: "sortClick"},
-					{name: "viewBtn", kind: "Button", caption: "Icons", className: "enyo-button-dark", onclick: "toggleView"}
+					{name: "viewBtn", kind: "Button", caption: "Icons", className: "enyo-button-dark", onclick: "toggleView"},
+					{name: "panelsBtn", kind: "Button", caption: "Two Panels", className: "enyo-button-dark", onclick: "toggleCommander"}
 				]},
 				// ...and the bar while things are being selected.
 				{name: "selBar", kind: "HFlexBox", align: "center", className: "fm-bottom fm-bottom-selecting", showing: false, components: [
@@ -100,6 +115,7 @@ enyo.kind({
 		{kind: "AppMenu", lazy: false, components: [
 			{name: "favItem", caption: "Add to Favorites", onclick: "toggleFavorite"},
 			{caption: "Share Over FTP", onclick: "shareClick"},
+			{name: "commanderItem", caption: "Two Panels", onclick: "toggleCommander"},
 			{name: "hiddenItem", caption: "Show Hidden Files", onclick: "toggleHidden"},
 			{name: "systemItem", caption: "Allow System Changes", onclick: "toggleSystem"},
 			{caption: "Refresh", onclick: "refreshClick"}
@@ -121,8 +137,20 @@ enyo.kind({
 		this.forwards = [];      // folders to go forward to
 		this.clip = null;        // {op: "copy" or "move", paths, from}
 		this.free = -1;
-		this.loads = 0;
 		this.wakes = 0;
+		// Two panels: the folder state above (path, backs, forwards, entries, free)
+		// is always the active panel's, and $.files its file view; the other
+		// panel's state waits in its record until that panel is touched.
+		this.panels = [
+			{view: this.$.filesA, box: this.$.panelA, head: this.$.headA},
+			{view: this.$.filesB, box: this.$.panelB, head: this.$.headB, path: "", backs: [], forwards: [], entries: [], free: -1}
+		];
+		this.$.filesA.panelIndex = 0;
+		this.$.filesB.panelIndex = 1;
+		this.$.files = this.$.filesA;
+		this.active = 0;
+		this.commander = FM.pref("commander", "0") === "1";
+		this.inCommander = false;    // two panels shown (not on a phone)
 		// The sites signed in to, by address ("sftp://host:port"):
 		// {id, root, user, pass, home}. Session only.
 		this.nets = {};
@@ -153,13 +181,20 @@ enyo.kind({
 		this.$.viewer.fetcher = function(e, done) {
 			self.fetchQuietly(e, done);
 		};
-		this.$.files.setView(FM.pref("view", "details"));
-		this.$.files.setSortKey(FM.pref("sortKey", "name"));
-		this.$.files.setSortDown(FM.pref("sortDown", "0") === "1");
-		this.$.files.setHidden(this.hidden);
+		var view = FM.pref("view", "details");
+		var sortKey = FM.pref("sortKey", "name");
+		var sortDown = FM.pref("sortDown", "0") === "1";
+		for (var i = 0; i < this.panels.length; i++) {
+			var files = this.panels[i].view;
+			files.setView(view);
+			files.setSortKey(sortKey);
+			files.setSortDown(sortDown);
+			files.setHidden(this.hidden);
+		}
 		this.$.tree.setHidden(this.hidden);
 		this.$.tree.setShowing(this.treeShown);
 		this.setCompact(FM.isNarrow());
+		this.applyCommander();
 		this.showChoices();
 		this.path = FM.ROOT;
 		this.showCrumbs();
@@ -190,6 +225,7 @@ enyo.kind({
 				FM.setAppName(r.app);
 			}
 			FM.LUNEOS = !!r.luneos;
+			FM.WEBDROID = !!r.webdroid;
 			// Should an earlier run have left the system disk open, close it.
 			self.$.svc.ask("unlock", {on: false}, function() {});
 			self.showDriveAccounts();
@@ -197,6 +233,9 @@ enyo.kind({
 			self.path = "";
 			if (!self.launched(enyo.windowParams || {})) {
 				self.go(FM.ROOT, "start");
+			}
+			if (self.inCommander) {
+				self.loadOther();
 			}
 		});
 		setTimeout(function() {
@@ -236,7 +275,8 @@ enyo.kind({
 	// for an archive): its folder is shown and the file opened from there.
 	launched: function(params) {
 		if (params.view === "icons" || params.view === "details") {
-			this.$.files.setView(params.view);
+			this.panels[0].view.setView(params.view);
+			this.panels[1].view.setView(params.view);
 			this.showChoices();
 		}
 		var path = params.path || params.target;
@@ -289,6 +329,8 @@ enyo.kind({
 		if (path.charAt(0) !== "/" && !FM.isNet(path)) {
 			path = FM.ROOT;
 		}
+		// WebDroid x86: Android's own folders as root while system changes are allowed.
+		path = FM.androidPlace(path, this.system);
 		if (FM.isNet(path)) {
 			// The free space of the last local folder says nothing here.
 			this.free = -1;
@@ -308,45 +350,64 @@ enyo.kind({
 	},
 
 	// Read the folder being shown. Selection and scroll position start over.
+	// It is read into the panel it is for, even if the other one is picked meanwhile.
 	load: function(first) {
 		var path = this.path;
-		var turn = ++this.loads;
+		var view = this.$.files;
+		var turn = view.turn = (view.turn || 0) + 1;
 		var self = this;
 		this.showCrumbs();
 		this.showNav();
 		this.showChoices();
+		this.showPanels();
 		if (FM.isNet(path)) {
-			this.loadNet(path, turn);
+			this.loadNet(path, view, turn);
 			return;
 		}
 		this.$.svc.ask("list", {path: path}, function(r) {
-			if (turn !== self.loads) {
+			if (turn !== view.turn) {
 				return;      // a later folder was asked for meanwhile
 			}
 			if (!r.ok) {
-				self.entries = [];
-				self.$.files.showFolder([]);
-				self.$.files.showNote(r.error);
-				self.showStatus();
+				self.listed(view, path, [], r.error);
 				return;
 			}
-			var entries = r.entries;
-			for (var i = 0; i < entries.length; i++) {
-				FM.dress(entries[i], path);
+			for (var i = 0; i < r.entries.length; i++) {
+				FM.dress(r.entries[i], path);
 			}
-			self.entries = entries;
-			if (self.deepShown) {
-				// Back from search results to the folder itself, still narrowed.
-				self.deepShown = false;
-				self.$.deep.show();
-				self.$.searchNote.setContent("In this folder: names containing \"" + self.searching + "\"");
-			}
-			self.$.files.showFolder(entries);
-			self.$.tree.reveal(path);
-			self.showStatus();
-			self.openFirst(entries);
+			self.listed(view, path, r.entries, "");
 		});
 		this.readSpace();
+	},
+
+	// A folder's listing came (or the reason there is none): show it in its panel.
+	listed: function(view, path, entries, error) {
+		if (view !== this.$.files) {
+			// The panel not being used.
+			this.panels[view.panelIndex].entries = entries;
+			view.showFolder(entries);
+			if (error) {
+				view.showNote(error);
+			}
+			return;
+		}
+		this.entries = entries;
+		if (error) {
+			view.showFolder([]);
+			view.showNote(error);
+			this.showStatus();
+			return;
+		}
+		if (this.deepShown) {
+			// Back from search results to the folder itself, still narrowed.
+			this.deepShown = false;
+			this.$.deep.show();
+			this.$.searchNote.setContent("In this folder: names containing \"" + this.searching + "\"");
+		}
+		view.showFolder(entries);
+		this.$.tree.reveal(path);
+		this.showStatus();
+		this.openFirst(entries);
 	},
 
 	// Launched with {path: folder, show: name}: open that file from it.
@@ -375,9 +436,13 @@ enyo.kind({
 		if (FM.isNet(path)) {
 			return;
 		}
+		var view = this.$.files;
 		this.$.svc.ask("space", {path: path}, function(r) {
-			if (path === self.path) {
-				self.free = r.ok ? r.free : -1;
+			var free = r.ok ? r.free : -1;
+			if (view !== self.$.files) {
+				self.panels[view.panelIndex].free = free;
+			} else if (path === self.path) {
+				self.free = free;
 				self.showStatus();
 			}
 		});
@@ -436,6 +501,8 @@ enyo.kind({
 			this.$.foldersBtn.setCaption("Folders");
 			this.resized();
 		}
+		// Two panels need a wide screen.
+		this.applyCommander();
 	},
 
 	// Compact only: the folders or the files.
@@ -460,6 +527,216 @@ enyo.kind({
 	crumbClick: function(inSender) {
 		this.go(inSender.crumbPath);
 		// Handled: the path bar around it is not tapped.
+		return true;
+	},
+
+	// ---- two panels ----
+	//
+	// As in Total Commander: two folders side by side, each with its own path
+	// and history, in place of the folder tree. Touching a panel makes it the
+	// active one (its heading turns blue): the path bar, back, up, search and
+	// the actions below are its. Copy and Move put what is selected in the
+	// other panel's folder, with no clipboard. On a keyboard, Tab changes
+	// panels, F5 copies, F6 moves, F7 makes a folder, F8 deletes and
+	// Backspace goes up. A phone has no room for two, so it keeps one.
+
+	toggleCommander: function() {
+		this.commander = !this.commander;
+		FM.setPref("commander", this.commander ? "1" : "0");
+		this.applyCommander();
+	},
+
+	// Show one panel or two, as chosen and as the screen allows.
+	applyCommander: function() {
+		if (!this.panels) {
+			return;
+		}
+		var use = this.commander && !this.compact;
+		if (!use && this.active !== 0) {
+			this.usePanel(0);
+		}
+		var was = this.inCommander;
+		this.inCommander = use;
+		this.$.panelB.setShowing(use);
+		this.$.headA.setShowing(use);
+		if (!this.compact) {
+			this.$.tree.setShowing(!use && this.treeShown);
+		}
+		this.$.foldersBtn.setShowing(!use);
+		this.$.swapBtn.setShowing(use);
+		this.$.commanderItem.setCaption(this.commander ? "One Panel" : "Two Panels");
+		this.$.panelsBtn.setCaption(this.commander ? "One Panel" : "Two Panels");
+		// A phone keeps one panel, so it has no use for the button.
+		this.$.panelsBtn.setShowing(!this.compact);
+		this.showPanels();
+		this.resized();
+		if (use && !was && this.awake) {
+			this.loadOther();
+		}
+	},
+
+	// A panel was touched: it becomes the active one.
+	panelTouched: function(inSender) {
+		if (this.inCommander) {
+			this.usePanel(inSender === this.$.panelB ? 1 : 0);
+		}
+	},
+
+	// Make panel i the active one: its state comes out of its record and the
+	// other panel's goes in. A search or a selection in progress is ended.
+	usePanel: function(i) {
+		if (i === this.active) {
+			return;
+		}
+		this.endSearch();
+		if (this.$.files.selecting) {
+			this.$.files.clearSelection();
+		}
+		this.switchPanel(i);
+		if (!this.path) {
+			this.go(FM.ROOT, "start");
+		}
+	},
+
+	// Swap the state over, with no more than that (loadOther goes back and forth).
+	switchPanel: function(i) {
+		var was = this.panels[this.active];
+		was.path = this.path;
+		was.backs = this.backs;
+		was.forwards = this.forwards;
+		was.entries = this.entries;
+		was.free = this.free;
+		var p = this.panels[i];
+		this.active = i;
+		this.$.files = p.view;
+		this.path = p.path;
+		this.backs = p.backs;
+		this.forwards = p.forwards;
+		this.entries = p.entries;
+		this.free = p.free;
+		this.showPanels();
+		this.showCrumbs();
+		this.showNav();
+		this.showChoices();
+		this.showStatus();
+		this.selectionChanged(this.$.files, 0);
+	},
+
+	// Read the panel not in use again (or for the first time).
+	loadOther: function() {
+		var keep = this.active;
+		this.switchPanel(1 - keep);
+		if (!this.path) {
+			this.path = FM.ROOT;
+		}
+		this.load();
+		this.switchPanel(keep);
+	},
+
+	// Each panel's heading: where it is, blue for the active one.
+	showPanels: function() {
+		if (!this.panels) {
+			return;
+		}
+		for (var i = 0; i < this.panels.length; i++) {
+			var p = this.panels[i];
+			var path = i === this.active ? this.path : p.path;
+			p.head.setContent(path ? FM.place(path) : "");
+			p.box.addRemoveClass("fm-panel-active", this.inCommander && i === this.active);
+		}
+	},
+
+	// The other panel's folder ("" if none yet).
+	otherPath: function() {
+		return this.inCommander ? this.panels[1 - this.active].path || "" : "";
+	},
+
+	// Each panel shows the other's folder (as Ctrl+U does in Total Commander).
+	swapPanels: function() {
+		this.endSearch();
+		if (this.$.files.selecting) {
+			this.$.files.clearSelection();
+		}
+		var p = this.panels[1 - this.active];
+		var mine = {path: this.path, backs: this.backs, forwards: this.forwards, entries: this.entries, free: this.free};
+		this.path = p.path || FM.ROOT;
+		this.backs = p.backs;
+		this.forwards = p.forwards;
+		this.entries = p.entries;
+		this.free = p.free;
+		p.path = mine.path;
+		p.backs = mine.backs;
+		p.forwards = mine.forwards;
+		p.entries = mine.entries;
+		p.free = mine.free;
+		p.view.showFolder(p.entries);
+		this.$.files.showFolder(this.entries);
+		this.showPanels();
+		this.showCrumbs();
+		this.showNav();
+		this.showChoices();
+		this.showStatus();
+	},
+
+	// Put a search away, showing the whole folder again.
+	endSearch: function() {
+		if (this.$.search.getValue()) {
+			this.$.search.setValue("");
+		}
+		if (this.deepShown) {
+			this.deepShown = false;
+			this.$.files.showFolder(this.entries);
+		}
+		this.searching = "";
+		this.$.files.setFilter("");
+		this.$.searchBar.hide();
+	},
+
+	// Copy or move what is selected into the other panel's folder, once asked.
+	across: function(op) {
+		var paths = this.pickedPaths();
+		var to = this.otherPath();
+		var self = this;
+		if (!paths.length || !to) {
+			return;
+		}
+		if (!this.canChangeAt(to)) {
+			FM.banner("Nothing can be put in " + FM.place(to) + (FM.isNet(to) ? "" : " unless system changes are allowed"));
+			return;
+		}
+		if (op === "move" && !this.canChange()) {
+			return;
+		}
+		var verb = op === "copy" ? "Copy" : "Move";
+		this.$.confirmDialog.ask(verb + " " + FM.count(paths.length, "item") + "?", "To " + FM.place(to) + ".", verb, function() {
+			self.transfer(op, paths, self.path, to);
+		});
+	},
+
+	// A key on a keyboard. Typing in a box is left alone.
+	keyDown: function(inSender, inEvent) {
+		var target = inEvent && inEvent.target;
+		if (!inEvent || (target && /^(INPUT|TEXTAREA)$/.test(target.tagName)) || this.$.pane.getViewName() !== "browse") {
+			return;
+		}
+		var key = inEvent.keyCode;
+		var picked = this.$.files.getSelected().length;
+		if (key === 9 && this.inCommander) {
+			this.usePanel(1 - this.active);
+		} else if (key === 8) {
+			this.goUp();
+		} else if (key === 116 && picked) {
+			this.copyClick();
+		} else if (key === 117 && picked && this.canChange()) {
+			this.cutClick();
+		} else if (key === 118 && this.canChange()) {
+			this.newFolder();
+		} else if ((key === 119 || key === 46) && picked && this.canChange()) {
+			this.deleteClick();
+		} else {
+			return;
+		}
+		inEvent.preventDefault();
 		return true;
 	},
 
@@ -608,33 +885,35 @@ enyo.kind({
 
 	// Read the folder being shown on a site, signing in first when need be
 	// (a favorite tapped, or the helper restarted).
-	loadNet: function(path, turn) {
+	loadNet: function(path, view, turn) {
 		var self = this;
 		if (!this.siteFor(path)) {
 			this.entries = [];
-			this.$.files.showFolder([]);
-			this.$.files.showNote("Connecting to " + FM.netRootOf(path) + "…");
+			view.showFolder([]);
+			view.showNote("Connecting to " + FM.netRootOf(path) + "…");
 			this.netConnect(FM.parseNet(FM.netRootOf(path)), function(ok) {
-				if (turn !== self.loads) {
+				if (turn !== view.turn) {
 					return;
 				}
-				if (ok) {
+				if (!ok) {
+					view.showNote("Not connected to " + FM.netRootOf(path) + ".");
+				} else if (view === self.$.files) {
 					self.load();
 				} else {
-					self.$.files.showNote("Not connected to " + FM.netRootOf(path) + ".");
+					self.loadOther();
 				}
 			});
 			return;
 		}
-		this.netList(path, turn, false);
+		this.netList(path, view, turn, false);
 	},
 
-	netList: function(path, turn, retry) {
+	netList: function(path, view, turn, retry) {
 		var self = this;
 		var site = this.siteFor(path);
 		var remote = path.substring(site.root.length) || "/";
 		this.$.svc.ask("netList", {id: site.id, path: remote}, function(r) {
-			if (turn !== self.loads) {
+			if (turn !== view.turn) {
 				return;      // a later folder was asked for meanwhile
 			}
 			if (!r.ok && !retry && /no longer connected/.test(r.error)) {
@@ -644,28 +923,20 @@ enyo.kind({
 				parts.pass = site.pass;
 				delete self.nets[site.root];
 				self.netConnect(parts, function(ok) {
-					if (ok && turn === self.loads) {
-						self.netList(path, turn, true);
+					if (ok && turn === view.turn) {
+						self.netList(path, view, turn, true);
 					}
 				});
 				return;
 			}
 			if (!r.ok) {
-				self.entries = [];
-				self.$.files.showFolder([]);
-				self.$.files.showNote(r.error);
-				self.showStatus();
+				self.listed(view, path, [], r.error);
 				return;
 			}
-			var entries = r.entries;
-			for (var i = 0; i < entries.length; i++) {
-				FM.dress(entries[i], self.path);
+			for (var i = 0; i < r.entries.length; i++) {
+				FM.dress(r.entries[i], path);
 			}
-			self.entries = entries;
-			self.$.files.showFolder(entries);
-			self.$.tree.reveal(path);
-			self.showStatus();
-			self.openFirst(entries);
+			self.listed(view, path, r.entries, "");
 		});
 	},
 
@@ -877,6 +1148,9 @@ enyo.kind({
 	},
 
 	openEntry: function(inSender, e) {
+		if (inSender && inSender.panelIndex !== undefined && inSender !== this.$.files) {
+			this.usePanel(inSender.panelIndex);
+		}
 		if (e.d) {
 			this.go(e.path);
 			return;
@@ -1193,11 +1467,11 @@ enyo.kind({
 		this.$.systemItem.setCaption(this.system ? "Stop Allowing System Changes" : "Allow System Changes");
 		// A red bar wherever a slip could harm the system.
 		var here = this.path || FM.ROOT;
-		var risky = canChange && !FM.isNet(here) && !FM.inStorage(here);
+		var risky = canChange && (FM.isAndroid(here) || (!FM.isNet(here) && !FM.inStorage(here)));
 		this.$.bar.addRemoveClass("fm-bottom-system", risky);
 		this.$.selBar.addRemoveClass("fm-bottom-system", risky);
 		// A green one on a network drive.
-		this.$.bar.addRemoveClass("fm-bottom-net", FM.isNet(here));
+		this.$.bar.addRemoveClass("fm-bottom-net", FM.isNet(here) && !risky);
 		this.$.selBar.addRemoveClass("fm-bottom-net", FM.isNet(here));
 		this.$.newBtn.setShowing(canChange);
 		this.$.favItem.setCaption(FM.favoriteAt(this.path) ? "Remove from Favorites" : "Add to Favorites");
@@ -1209,7 +1483,9 @@ enyo.kind({
 
 	toggleView: function() {
 		var view = this.$.files.getView() === "icons" ? "details" : "icons";
-		this.$.files.setView(view);
+		// Both panels look alike.
+		this.panels[0].view.setView(view);
+		this.panels[1].view.setView(view);
 		FM.setPref("view", view);
 		this.showChoices();
 	},
@@ -1231,7 +1507,16 @@ enyo.kind({
 	// the app menu, and the live folders cannot be changed at all. A site can
 	// be changed while it is connected.
 	canChange: function() {
-		var path = this.path || FM.ROOT;
+		return this.canChangeAt(this.path);
+	},
+
+	// The same for any folder (the other panel's, for one).
+	canChangeAt: function(path) {
+		path = path || FM.ROOT;
+		if (FM.isAndroid(path)) {
+			// Android's own files (WebDroid x86) change only while system changes are allowed.
+			return this.system && !!this.siteFor(path) && !/^android:\/\/system\/(proc|sys|dev)(\/|$)/.test(path);
+		}
 		if (FM.isNet(path)) {
 			// An SMB server's top lists its shared folders, which are not changed from here.
 			return !!this.siteFor(path) && !(FM.netKind(path) === "SMB" && path === FM.netRootOf(path));
@@ -1243,6 +1528,17 @@ enyo.kind({
 		var self = this;
 		if (this.system) {
 			this.setSystem(false);
+			return;
+		}
+		if (FM.WEBDROID) {
+			this.$.confirmDialog.ask("Allow changes to system files?",
+				FM.APP_NAME + " will be able to rename, move, replace and delete anything in System, " +
+				"Android's own folders as root, including the files Android needs to start. A mistake can leave this " + FM.DEVICE_NAME +
+				" unable to start until WebDroid x86 is installed again. " +
+				"This stays on until you switch it off or close " + FM.APP_NAME + ".",
+				"Allow", function() {
+					self.setSystem(true);
+				});
 			return;
 		}
 		this.$.confirmDialog.ask("Allow changes to system files?",
@@ -1269,13 +1565,19 @@ enyo.kind({
 			if (self.system) {
 				FM.banner("System changes allowed");
 			}
+			// WebDroid x86: the folder shown opens again as root, or as the app sees it.
+			var place = FM.androidPlace(self.path || FM.ROOT, self.system);
+			if (place !== self.path) {
+				self.go(place, "history");
+			}
 		});
 	},
 
 	toggleHidden: function() {
 		this.hidden = !this.hidden;
 		FM.setPref("hidden", this.hidden ? "1" : "0");
-		this.$.files.setHidden(this.hidden);
+		this.panels[0].view.setHidden(this.hidden);
+		this.panels[1].view.setHidden(this.hidden);
 		this.$.tree.setHidden(this.hidden);
 		this.showChoices();
 		this.showStatus();
@@ -1294,6 +1596,10 @@ enyo.kind({
 	},
 
 	sortPicked: function(inSender, key, down) {
+		// Both panels keep the same order.
+		var other = this.panels[1 - this.active].view;
+		other.setSortKey(key);
+		other.setSortDown(down);
 		FM.setPref("sortKey", key);
 		FM.setPref("sortDown", down ? "1" : "0");
 		this.showChoices();
@@ -1372,6 +1678,9 @@ enyo.kind({
 	},
 
 	selectionChanged: function(inSender, count) {
+		if (inSender && inSender.panelIndex !== undefined && inSender !== this.$.files) {
+			return;      // the panel not in use let go of its selection
+		}
 		var on = this.$.files.selecting;
 		this.$.bar.setShowing(!on);
 		this.$.selBar.setShowing(on);
@@ -1387,9 +1696,14 @@ enyo.kind({
 		}
 		this.$.selStatus.setContent(count ? count + " selected" + (folders ? "" : "  ·  " + FM.size(bytes)) :
 			"Tap what you want to select");
-		this.$.copy.setDisabled(!count);
 		var canChange = this.canChange();
-		this.$.cut.setDisabled(!count || !canChange);
+		// With two panels, Copy and Move go straight to the other one, which the arrow points at.
+		var to = this.otherPath();
+		var arrow = this.active === 0 ? " →" : " ←";
+		this.$.copy.setCaption(to ? "Copy" + arrow : "Copy");
+		this.$.cut.setCaption(to ? "Move" + arrow : "Cut");
+		this.$.copy.setDisabled(!count || (!!to && !this.canChangeAt(to)));
+		this.$.cut.setDisabled(!count || !canChange || (!!to && !this.canChangeAt(to)));
 		this.$.del.setDisabled(!count || !canChange);
 		this.$.more.setDisabled(!count);
 		this.$.rename.setDisabled(count !== 1 || !canChange);
@@ -1408,11 +1722,19 @@ enyo.kind({
 	// ---- actions ----
 
 	copyClick: function() {
-		this.toClip("copy");
+		if (this.otherPath()) {
+			this.across("copy");
+		} else {
+			this.toClip("copy");
+		}
 	},
 
 	cutClick: function() {
-		this.toClip("move");
+		if (this.otherPath()) {
+			this.across("move");
+		} else {
+			this.toClip("move");
+		}
 	},
 
 	toClip: function(op) {
@@ -1427,24 +1749,29 @@ enyo.kind({
 	},
 
 	paste: function() {
-		if (!this.clip) {
-			return;
+		if (this.clip) {
+			this.transfer(this.clip.op, this.clip.paths, this.clip.from, this.path);
 		}
+	},
+
+	// Copy or move paths from the folder "from" into "dest", either of them
+	// here or on a site.
+	transfer: function(op, paths, from, dest) {
 		var extra = {};
-		if (FM.isNet(this.path) && FM.isNet(this.clip.from)) {
+		if (FM.isNet(dest) && FM.isNet(from)) {
 			// From one site to another, or to another folder of the same one.
-			var fromSite = this.siteFor(this.clip.from);
-			var toSite = this.siteFor(this.path);
+			var fromSite = this.siteFor(from);
+			var toSite = this.siteFor(dest);
 			if (!fromSite || !toSite) {
-				FM.banner("Open " + FM.netRootOf(fromSite ? this.path : this.clip.from) + " again first");
+				FM.banner("Open " + FM.netRootOf(fromSite ? dest : from) + " again first");
 				return;
 			}
 			extra.net = fromSite.id;
 			extra.toNet = toSite.id;
-			this.runJob(this.clip.op, this.clip.paths, this.path, "", extra);
+			this.runJob(op, paths, dest, "", extra);
 			return;
 		}
-		var netSide = FM.isNet(this.path) ? this.path : (FM.isNet(this.clip.from) ? this.clip.from : "");
+		var netSide = FM.isNet(dest) ? dest : (FM.isNet(from) ? from : "");
 		if (netSide) {
 			var site = this.siteFor(netSide);
 			if (!site) {
@@ -1453,7 +1780,7 @@ enyo.kind({
 			}
 			extra.net = site.id;
 		}
-		this.runJob(this.clip.op, this.clip.paths, this.path, "", extra);
+		this.runJob(op, paths, dest, "", extra);
 	},
 
 	newFolder: function() {
@@ -1717,5 +2044,9 @@ enyo.kind({
 			this.$.tree.reload(folders[i]);
 		}
 		this.load();
+		// The other panel may show one of them (where a copy went, for one).
+		if (this.inCommander) {
+			this.loadOther();
+		}
 	}
 });

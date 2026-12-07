@@ -60,7 +60,14 @@ try {
 	fs.statSync("/etc/luneos-release");
 	LUNEOS = true;
 } catch (eName) {}
-var APP_NAME = LUNEOS ? "LuneOS Explorer" : "Topaz Explorer";
+// The same for WebDroid x86 (Android with Lunacy as the whole system), where it
+// is WebDroid Explorer. Lunacy puts /etc/webdroid-release in its webOS root there.
+var WEBDROID = false;
+try {
+	fs.statSync("/etc/webdroid-release");
+	WEBDROID = true;
+} catch (eWd) {}
+var APP_NAME = LUNEOS ? "LuneOS Explorer" : (WEBDROID ? "WebDroid Explorer" : "Topaz Explorer");
 // Left behind while this service has the system disk open for changes.
 var OPENED = "/tmp/.fm-system-open";
 
@@ -100,6 +107,28 @@ function fail(future, text) {
 		}
 	} catch (e) {
 		log("could not check the private bus pass: " + e);
+	}
+})();
+
+// On WebDroid x86 the launcher should say WebDroid Explorer too. One package
+// serves every system, so the installed copy's title is put right here, as the
+// pass is above; Lunacy reads it the next time it reads its apps.
+(function() {
+	if (!WEBDROID) {
+		return;
+	}
+	var info = "/media/cryptofs/apps/usr/palm/applications/com.palm.stark.files/appinfo.json";
+	try {
+		var text = fs.readFileSync(info, "utf8");
+		var titled = text.replace(/("title"\s*:\s*)"[^"]*"/, "$1\"" + APP_NAME + "\"");
+		if (titled !== text) {
+			fs.writeFileSync(info, titled);
+			log("launcher title set to " + APP_NAME);
+			// The launcher read the old title when the package went in: read the apps again.
+			IMPORTS.foundations.Comms.PalmCall.call("palm://com.palm.applicationManager/", "rescan", {});
+		}
+	} catch (e) {
+		log("could not set the launcher title: " + e);
 	}
 })();
 
@@ -652,6 +681,12 @@ unlockAssistant.prototype.run = function(future) {
 		future.result = {returnValue: true, ok: true, on: false};
 		return future;
 	}
+	if (WEBDROID) {
+		// The webOS tree is Lunacy's own files, always writable; Android's are changed
+		// through the root helper, which opens its disks as it needs to.
+		future.result = {returnValue: true, ok: true, on: on};
+		return future;
+	}
 	var root = mountOf("/");
 	if (on && root && root.opts.indexOf("rw") >= 0) {
 		// Already writable (as on LuneOS): nothing to open, and so nothing for
@@ -1168,7 +1203,7 @@ function writeConf(name, value) {
 // "DOMAIN\name".
 function parseNet(url) {
 	url = String(url || "").replace(/^\s+|\s+$/g, "");
-	var m = /^(ftps?|sftp|smb|gdrive|nextcloud|cloud|davs?):\/\/(?:([^@\/]*)@)?([^\/:@]+)(?::(\d+))?(\/.*)?$/i.exec(url);
+	var m = /^(ftps?|sftp|smb|gdrive|nextcloud|cloud|davs?|android):\/\/(?:([^@\/]*)@)?([^\/:@]+)(?::(\d+))?(\/.*)?$/i.exec(url);
 	if (!m) {
 		return null;
 	}
@@ -1195,7 +1230,7 @@ function parseNet(url) {
 
 // Whether a path an app sent is a folder or file on a site.
 function isNetPath(path) {
-	return /^(ftps?|sftp|smb|gdrive|nextcloud|cloud|davs?):\/\//i.test(String(path || ""));
+	return /^(ftps?|sftp|smb|gdrive|nextcloud|cloud|davs?|android):\/\//i.test(String(path || ""));
 }
 
 // The path on the site of a full address: "ftp://host/a/b" -> "/a/b".
@@ -1429,6 +1464,120 @@ function netUnescape(s) {
 	});
 }
 
+// ---- WebDroid x86: Android's own files, as root ----
+//
+// The service runs as an app there, inside Lunacy's webOS tree. Android's own
+// folders are a site ("android://system/..."), served by roothelper.js running as
+// root: Lunacy starts it (palm://org.webdroid.root, for com.palm.* services, once
+// the user allows it) and hands back a socket that is its input and output.
+// RootChild is shaped like a child process, so ToolConn uses it as it uses
+// topaz-net.
+
+var ROOT_HELPER = "/media/cryptofs/apps/usr/palm/services/com.palm.stark.files.service/roothelper.js";
+
+// Where a webOS path really is, for the root helper (Lunacy says).
+function realPath(path) {
+	return process.lunacyRealPath ? process.lunacyRealPath(path) : path;
+}
+
+function RootChild() {
+	var events = require("events");
+	var self = this;
+	this.sock = null;
+	this.waiting = [];
+	this.ended = false;
+	this.exitFns = [];
+	this.stdout = new events.EventEmitter();
+	this.stdout.setEncoding = function() {};
+	this.stderr = new events.EventEmitter();
+	this.stdin = {
+		write: function(s) {
+			if (self.sock) {
+				self.sock.write(s);
+			} else {
+				self.waiting.push(s);
+			}
+		},
+		end: function() {
+			if (self.sock) {
+				self.sock.end();
+			} else {
+				self.waiting.push(null);
+			}
+		},
+		on: function() {}
+	};
+	IMPORTS.foundations.Comms.PalmCall.call("palm://org.webdroid.root/", "start", {argv: ["node", realPath(ROOT_HELPER)]})
+		.then(function(f) {
+			var r = f.result || {};
+			if (!r.returnValue || !r.socket) {
+				self.refuse(r.errorText || "Root could not be had.");
+				return;
+			}
+			// An abstract socket comes without its leading NUL, which the bus can't carry.
+			self.connect(r.abstract ? String.fromCharCode(0) + r.socket : r.socket);
+		}, function(f) {
+			var r = (f && f.result) || {};
+			self.refuse(r.errorText || "Root could not be had.");
+		});
+}
+
+// No root: the sign-in fails with the reason, as a server's refusal would.
+RootChild.prototype.refuse = function(why) {
+	log("no root: " + why);
+	this.stdout.emit("data", ["err", "connect", netEscape(why)].join(String.fromCharCode(9)) + String.fromCharCode(10));
+	this.exit();
+};
+
+RootChild.prototype.connect = function(name) {
+	var self = this;
+	var sock = require("net").connect({path: name});
+	sock.setEncoding("utf8");
+	sock.on("connect", function() {
+		self.sock = sock;
+		for (var i = 0; i < self.waiting.length; i++) {
+			if (self.waiting[i] === null) {
+				sock.end();
+			} else {
+				sock.write(self.waiting[i]);
+			}
+		}
+		self.waiting = [];
+	});
+	sock.on("data", function(d) {
+		self.stdout.emit("data", d);
+	});
+	sock.on("error", function(e) {
+		log("root helper: " + e);
+	});
+	sock.on("close", function() {
+		self.sock = null;
+		self.exit();
+	});
+};
+
+RootChild.prototype.exit = function() {
+	if (this.ended) {
+		return;
+	}
+	this.ended = true;
+	for (var i = 0; i < this.exitFns.length; i++) {
+		this.exitFns[i](0);
+	}
+};
+
+RootChild.prototype.on = function(name, fn) {
+	if (name === "exit") {
+		this.exitFns.push(fn);
+	}
+};
+
+RootChild.prototype.kill = function() {
+	if (this.sock) {
+		this.sock.destroy();
+	}
+};
+
 // One running topaz-net, signed in to one site. Requests wait their turn.
 function ToolConn(site) {
 	this.site = site;
@@ -1457,16 +1606,20 @@ ToolConn.prototype.request = function(fields, onBytes, done) {
 
 ToolConn.prototype.start = function() {
 	var self = this;
-	var tool = netTool();
 	var child;
-	if (!tool) {
-		return false;
-	}
-	try {
-		child = child_process.spawn(tool.program, tool.args, {cwd: "/"});
-	} catch (e) {
-		log("topaz-net would not start: " + e);
-		return false;
+	if (this.site.kind === "android") {
+		child = new RootChild();
+	} else {
+		var tool = netTool();
+		if (!tool) {
+			return false;
+		}
+		try {
+			child = child_process.spawn(tool.program, tool.args, {cwd: "/"});
+		} catch (e) {
+			log("topaz-net would not start: " + e);
+			return false;
+		}
 	}
 	this.child = child;
 	this.text = "";
@@ -1515,9 +1668,17 @@ ToolConn.prototype.pump = function() {
 		return;      // the end is coming; gone() answers the rest
 	}
 	this.current = this.queue.shift();
+	var fields = this.current.fields;
+	if (this.site.kind === "android" && (fields[0] === "get" || fields[0] === "put")) {
+		// The root helper sees Android's files, not Lunacy's webOS paths: the file
+		// here is named where it really is.
+		fields = fields.slice(0);
+		var here = fields[0] === "get" ? 2 : 1;
+		fields[here] = realPath(fields[here]);
+	}
 	var line = [];
-	for (var i = 0; i < this.current.fields.length; i++) {
-		line.push(netEscape(this.current.fields[i]));
+	for (var i = 0; i < fields.length; i++) {
+		line.push(netEscape(fields[i]));
 	}
 	try {
 		this.child.stdin.write(line.join("\t") + "\n");
@@ -1885,7 +2046,11 @@ netOpenAssistant.prototype.run = function(future) {
 		return future;
 	}
 
-	// SFTP and SMB
+	if (site.scheme === "android" && !WEBDROID) {
+		return fail(future, "Android's own files are only here on WebDroid x86.");
+	}
+
+	// SFTP and SMB (and on WebDroid x86, Android's own files: see RootChild)
 	var where = site.host + ":" + (site.port || (site.scheme === "sftp" ? 22 : 445));
 	var known = readConf("known_hosts.json");
 	var t = {kind: site.scheme, host: site.host, port: site.port, user: site.user, pass: site.pass,
@@ -4702,6 +4867,7 @@ statusAssistant.prototype.run = function(future) {
 	var r = snapshot();
 	r.app = APP_NAME;    // the app takes its name from here
 	r.luneos = LUNEOS;
+	r.webdroid = WEBDROID;
 	future.result = r;
 	return future;
 };

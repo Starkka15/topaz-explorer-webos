@@ -625,3 +625,26 @@
 	width: 110px;
 	font-size: 16px;
 }
+
+/* ---- two panels (Commander) ---- */
+
+/* Where each panel is; the active one's heading is blue. */
+.fm-panel-head {
+	height: 30px;
+	line-height: 30px;
+	padding: 0 12px;
+	font-size: 14px;
+	color: #555;
+	background: #e2e2e2;
+	border-bottom: 1px solid #c4c4c4;
+}
+
+.fm-panel-active .fm-panel-head {
+	color: #fff;
+	background: #2f6ea8;
+	border-bottom-color: #1b446b;
+}
+
+.fm-panel-b {
+	border-left: 2px solid #9a9a9a;
+}

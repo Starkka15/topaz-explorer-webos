@@ -21,6 +21,36 @@ FM.setDeviceName = function(name) {
 FM.APP_NAME = "Topaz Explorer";
 // Running on LuneOS, as the file service says.
 FM.LUNEOS = false;
+// Running on WebDroid x86 (Android with Lunacy as the whole system), as the file
+// service says. System there is Lunacy's webOS folders (/usr, /etc, /media, ...)
+// beside Android's own (/system, /vendor, /data, ...), which the app can only look
+// at. While system changes are allowed, Android's folders are read and changed as
+// root through Lunacy: the same folders, at android://system/<path>.
+FM.WEBDROID = false;
+FM.ANDROID = "android://system";
+
+// Whether a path is in Android's own files as root (WebDroid x86).
+FM.isAndroid = function(path) {
+	return String(path || "").indexOf(FM.ANDROID) === 0;
+};
+
+// Where a folder in System is opened on WebDroid x86: one of Android's own as root
+// while system changes are allowed ([rooted]), else as the app sees it. The webOS
+// folders are Lunacy's (its WebosRoot.ROOTS) and stay as they are; so does "/".
+FM.androidPlace = function(path, rooted) {
+	if (!FM.WEBDROID) {
+		return path;
+	}
+	if (FM.isAndroid(path)) {
+		var local = path.substring(FM.ANDROID.length) || "/";
+		return rooted && local !== "/" ? path : local;
+	}
+	if (rooted && path.charAt(0) === "/" && path !== "/" &&
+		!/^\/(usr|media|bin|sbin|var|etc|tmp|home|opt|lib)(\/|$)/.test(path)) {
+		return FM.ANDROID + path;
+	}
+	return path;
+};
 
 FM.setAppName = function(name) {
 	FM.APP_NAME = name;
@@ -139,14 +169,14 @@ FM.thumbUrl = function(path, px) {
 
 // Whether a path is a folder or file on a site (FTP, FTPS, SFTP or SMB).
 FM.isNet = function(path) {
-	return /^(ftps?|sftp|smb|gdrive|nextcloud|cloud|davs?):\/\//i.test(String(path || ""));
+	return /^(ftps?|sftp|smb|gdrive|nextcloud|cloud|davs?|android):\/\//i.test(String(path || ""));
 };
 
 // The parts of a site address, or null: {scheme, host, port, user, pass, domain, start}.
 // The name and password, when the address carries them, are taken plainly; an
 // SMB name may carry its domain, "DOMAIN;name" or "DOMAIN\name".
 FM.parseNet = function(url) {
-	var m = /^(ftps?|sftp|smb|gdrive|nextcloud|cloud|davs?):\/\/(?:([^@\/]*)@)?([^\/:@]+)(?::(\d+))?(\/.*)?$/i
+	var m = /^(ftps?|sftp|smb|gdrive|nextcloud|cloud|davs?|android):\/\/(?:([^@\/]*)@)?([^\/:@]+)(?::(\d+))?(\/.*)?$/i
 		.exec(String(url || "").replace(/^\s+|\s+$/g, ""));
 	if (!m) {
 		return null;
@@ -180,13 +210,13 @@ FM.netRoot = function(parts) {
 
 // The site part of a path on a site: "smb://nas/Music/x" -> "smb://nas".
 FM.netRootOf = function(path) {
-	var m = /^((?:ftps?|sftp|smb|gdrive|nextcloud|cloud|davs?):\/\/[^\/]+)/i.exec(String(path || ""));
+	var m = /^((?:ftps?|sftp|smb|gdrive|nextcloud|cloud|davs?|android):\/\/[^\/]+)/i.exec(String(path || ""));
 	return m ? m[1] : "";
 };
 
 // What kind of site a path is on, for the status bar: "FTP", "SFTP", "SMB".
 FM.netKind = function(path) {
-	var m = /^(ftps?|sftp|smb|gdrive|nextcloud|cloud|davs?):/i.exec(String(path || ""));
+	var m = /^(ftps?|sftp|smb|gdrive|nextcloud|cloud|davs?|android):/i.exec(String(path || ""));
 	return m ? m[1].toUpperCase() : "";
 };
 
@@ -198,7 +228,7 @@ FM.netLabel = function(path) {
 		var c = FM.clouds[FM.netRootOf(path)];
 		return c && c.provider ? c.provider : "Cloud";
 	}
-	return {GDRIVE: "Google Drive", NEXTCLOUD: "Nextcloud", DAV: "WebDAV", DAVS: "WebDAV"}[kind] || kind;
+	return {GDRIVE: "Google Drive", NEXTCLOUD: "Nextcloud", DAV: "WebDAV", DAVS: "WebDAV", ANDROID: "System"}[kind] || kind;
 };
 
 // The cloud accounts the folder tree shows, by site: {"cloud://<id>": {name, provider}}.
@@ -206,7 +236,7 @@ FM.clouds = {};
 
 FM.netName = function(path) {
 	var kind = FM.netKind(path);
-	if (kind === "GDRIVE" || kind === "NEXTCLOUD") {
+	if (kind === "GDRIVE" || kind === "NEXTCLOUD" || kind === "ANDROID") {
 		return FM.netLabel(path);
 	}
 	if (kind === "CLOUD") {

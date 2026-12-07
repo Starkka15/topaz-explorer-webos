@@ -238,7 +238,8 @@ enyo.kind({
 		if (node.head) {
 			icon = " fm-tree-icon-star";
 		} else if (node.cloud) {
-			icon = " fm-tree-icon-cloud";
+			// Android System (WebDroid x86) is a disk, not a cloud.
+			icon = FM.isAndroid(node.path) ? " fm-tree-icon-system" : " fm-tree-icon-cloud";
 		} else if (node.fav) {
 			icon = FM.isNet(node.path) ? " fm-tree-icon-net" : "";
 		} else if (node.depth === 0) {
