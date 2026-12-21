@@ -64,6 +64,13 @@ FM.isNarrow = function() {
 	return (window.innerWidth || document.documentElement.clientWidth || 1024) < 760;
 };
 
+// Whether the screen is standing up (portrait).
+FM.isTall = function() {
+	var w = window.innerWidth || document.documentElement.clientWidth || 1024;
+	var h = window.innerHeight || document.documentElement.clientHeight || 768;
+	return h > w;
+};
+
 FM.log = function(msg) {
 	try { console.log("[files] " + msg); } catch (e) {}
 };

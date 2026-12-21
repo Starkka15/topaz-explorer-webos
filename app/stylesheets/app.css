@@ -648,3 +648,19 @@
 .fm-panel-b {
 	border-left: 2px solid #9a9a9a;
 }
+
+/* On a screen standing up the two go one above the other. The flex box gave
+   each a width of nothing to share the row; here they share the column. */
+.fm-panels-stacked {
+	-webkit-box-orient: vertical !important;
+}
+
+.fm-panels-stacked > .fm-panel {
+	width: auto !important;
+	height: 0 !important;
+}
+
+.fm-panels-stacked > .fm-panel-b {
+	border-left: 0;
+	border-top: 2px solid #9a9a9a;
+}

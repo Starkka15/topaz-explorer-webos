@@ -110,11 +110,12 @@ function fail(future, text) {
 	}
 })();
 
-// On WebDroid x86 the launcher should say WebDroid Explorer too. One package
-// serves every system, so the installed copy's title is put right here, as the
-// pass is above; Lunacy reads it the next time it reads its apps.
+// On LuneOS and WebDroid x86 the launcher should say LuneOS Explorer or WebDroid
+// Explorer too. One package serves every system, so the installed copy's title
+// is put right here, as the pass is above; the launcher reads it the next time
+// it reads its apps.
 (function() {
-	if (!WEBDROID) {
+	if (!WEBDROID && !LUNEOS) {
 		return;
 	}
 	var info = "/media/cryptofs/apps/usr/palm/applications/com.palm.stark.files/appinfo.json";

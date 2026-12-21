@@ -14,6 +14,9 @@ and a tappable path across the top. It reaches the whole system, not only the US
 - Sort by name, date, type or size; tap a column heading to sort by it.
 - Type in the search box to narrow the folder; "Search Subfolders" looks below it too.
 - Show or hide hidden files.
+- Two panels, Total Commander style, from the toolbar or the app menu: each has its own folder,
+  and copy and move go to the other one. They are side by side on a screen lying down and one
+  above the other on one standing up.
 
 **Working with files**
 - Tap to open, hold to select, then tap to add to the selection.
@@ -89,12 +92,13 @@ see [TODO.md](TODO.md) for what has been checked and what is known to be missing
 The same app runs on LuneOS (tried on a mindphone and a Samsung SM-T520,
 armv7, and a Q25, aarch64, with LuneOS's node 22 and its webOS service
 framework). There it is **LuneOS Explorer**: "Topaz" means nothing outside
-the TouchPad. `tools/pack-luneos.sh` makes its package: the same files, with
-that title, marked trusted (LuneOS's web runtime shows files from
-`/media` only to trusted apps, so the pictures would stay blank), and
-without the legacy webOS 7za. The app and its service find out for
+the TouchPad. The package is the same one as for the TouchPad, installed as
+it is: the app is marked trusted (LuneOS's web runtime shows files from
+`/media` only to trusted apps, so the pictures would stay blank; legacy
+webOS takes no notice of the mark), and the app and its service find out for
 themselves that they run on LuneOS (`/etc/luneos-release`) and use the name
-in what they say.
+in what they say. The service sets the launcher's title the first time it
+starts.
 
 Phones, the Q25's square screen included, show the files or the folders in
 turn, each across the screen; the TouchPad and other tablets keep them side

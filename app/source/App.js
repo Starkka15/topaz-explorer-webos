@@ -36,9 +36,10 @@ enyo.kind({
 							{name: "searchNote", flex: 1, className: "fm-one-line"},
 							{name: "deep", kind: "Button", caption: "Search Subfolders", onclick: "deepSearch"}
 						]},
-						// One panel, or two side by side as in Total Commander (see "two panels" below).
+						// One panel, or two as in Total Commander (see "two panels" below): side by
+						// side on a screen lying down, one above the other on one standing up.
 						// Each panel has its own folder; the actions act on the one last touched.
-						{kind: "HFlexBox", flex: 1, components: [
+						{name: "panels", kind: "HFlexBox", flex: 1, components: [
 							{name: "panelA", kind: "VFlexBox", flex: 1, className: "fm-panel", onmousedown: "panelTouched", components: [
 								{name: "headA", className: "fm-panel-head fm-one-line", showing: false},
 								{name: "filesA", kind: "FM.FileView", flex: 1, onOpen: "openEntry", onSelection: "selectionChanged",
@@ -150,7 +151,7 @@ enyo.kind({
 		this.$.files = this.$.filesA;
 		this.active = 0;
 		this.commander = FM.pref("commander", "0") === "1";
-		this.inCommander = false;    // two panels shown (not on a phone)
+		this.inCommander = false;    // two panels shown
 		// The sites signed in to, by address ("sftp://host:port"):
 		// {id, root, user, pass, home}. Session only.
 		this.nets = {};
@@ -501,7 +502,6 @@ enyo.kind({
 			this.$.foldersBtn.setCaption("Folders");
 			this.resized();
 		}
-		// Two panels need a wide screen.
 		this.applyCommander();
 	},
 
@@ -521,6 +521,7 @@ enyo.kind({
 		this.inherited(arguments);
 		if (this.begun) {
 			this.setCompact(FM.isNarrow());
+			this.stackPanels();
 		}
 	},
 
@@ -532,13 +533,14 @@ enyo.kind({
 
 	// ---- two panels ----
 	//
-	// As in Total Commander: two folders side by side, each with its own path
-	// and history, in place of the folder tree. Touching a panel makes it the
+	// As in Total Commander: two folders, each with its own path and history, in
+	// place of the folder tree. They are side by side on a screen lying down and
+	// one above the other on one standing up, a phone's included. Touching a panel makes it the
 	// active one (its heading turns blue): the path bar, back, up, search and
 	// the actions below are its. Copy and Move put what is selected in the
 	// other panel's folder, with no clipboard. On a keyboard, Tab changes
 	// panels, F5 copies, F6 moves, F7 makes a folder, F8 deletes and
-	// Backspace goes up. A phone has no room for two, so it keeps one.
+	// Backspace goes up.
 
 	toggleCommander: function() {
 		this.commander = !this.commander;
@@ -551,7 +553,7 @@ enyo.kind({
 		if (!this.panels) {
 			return;
 		}
-		var use = this.commander && !this.compact;
+		var use = this.commander;
 		if (!use && this.active !== 0) {
 			this.usePanel(0);
 		}
@@ -561,17 +563,34 @@ enyo.kind({
 		this.$.headA.setShowing(use);
 		if (!this.compact) {
 			this.$.tree.setShowing(!use && this.treeShown);
+		} else if (use && this.treeShown) {
+			// A phone showing its folders: the panels take their place.
+			this.treeShown = false;
+			this.$.tree.setShowing(false);
+			this.$.filesBox.setShowing(true);
+			this.$.foldersBtn.setCaption("Folders");
 		}
 		this.$.foldersBtn.setShowing(!use);
 		this.$.swapBtn.setShowing(use);
 		this.$.commanderItem.setCaption(this.commander ? "One Panel" : "Two Panels");
 		this.$.panelsBtn.setCaption(this.commander ? "One Panel" : "Two Panels");
-		// A phone keeps one panel, so it has no use for the button.
+		// A phone's bar has no room for the button; the app menu has the same choice.
 		this.$.panelsBtn.setShowing(!this.compact);
+		this.stackPanels();
 		this.showPanels();
 		this.resized();
 		if (use && !was && this.awake) {
 			this.loadOther();
+		}
+	},
+
+	// Two panels on a screen standing up go one above the other.
+	stackPanels: function() {
+		var stack = this.inCommander && FM.isTall();
+		if (stack !== this.stacked) {
+			this.stacked = stack;
+			this.$.panels.addRemoveClass("fm-panels-stacked", stack);
+			this.resized();
 		}
 	},
 
@@ -1135,7 +1154,7 @@ enyo.kind({
 			this.closeEditor(this, this.$.editor.isChanged());
 		} else if (this.$.files.selecting) {
 			this.doneSelecting();
-		} else if (this.compact) {
+		} else if (this.compact && !this.inCommander) {
 			// On a phone, back goes to the folders, and from there back to the files.
 			this.showTree(!this.treeShown);
 		} else if (this.backs.length) {
