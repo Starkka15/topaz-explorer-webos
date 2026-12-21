@@ -117,6 +117,7 @@ enyo.kind({
 			{name: "favItem", caption: "Add to Favorites", onclick: "toggleFavorite"},
 			{caption: "Share Over FTP", onclick: "shareClick"},
 			{name: "commanderItem", caption: "Two Panels", onclick: "toggleCommander"},
+			{name: "swapItem", caption: "Swap Panels", onclick: "swapPanels", showing: false},
 			{name: "hiddenItem", caption: "Show Hidden Files", onclick: "toggleHidden"},
 			{name: "systemItem", caption: "Allow System Changes", onclick: "toggleSystem"},
 			{caption: "Refresh", onclick: "refreshClick"}
@@ -152,6 +153,7 @@ enyo.kind({
 		this.active = 0;
 		this.commander = FM.pref("commander", "0") === "1";
 		this.inCommander = false;    // two panels shown
+		this.treeInPanels = false;   // the folders shown beside the two panels (not on a phone)
 		// The sites signed in to, by address ("sftp://host:port"):
 		// {id, root, user, pass, home}. Session only.
 		this.nets = {};
@@ -534,7 +536,7 @@ enyo.kind({
 	// ---- two panels ----
 	//
 	// As in Total Commander: two folders, each with its own path and history, in
-	// place of the folder tree. They are side by side on a screen lying down and
+	// place of the folder tree, which Folders brings up. They are side by side on a screen lying down and
 	// one above the other on one standing up, a phone's included. Touching a panel makes it the
 	// active one (its heading turns blue): the path bar, back, up, search and
 	// the actions below are its. Copy and Move put what is selected in the
@@ -561,17 +563,15 @@ enyo.kind({
 		this.inCommander = use;
 		this.$.panelB.setShowing(use);
 		this.$.headA.setShowing(use);
+		// With two panels the folders (the device, System, the clouds, the network
+		// places, the favorites) start out of the way; Folders brings them up, and
+		// what is picked there opens in the active panel.
 		if (!this.compact) {
-			this.$.tree.setShowing(!use && this.treeShown);
-		} else if (use && this.treeShown) {
-			// A phone showing its folders: the panels take their place.
-			this.treeShown = false;
-			this.$.tree.setShowing(false);
-			this.$.filesBox.setShowing(true);
-			this.$.foldersBtn.setCaption("Folders");
+			this.$.tree.setShowing(use ? this.treeInPanels : this.treeShown);
 		}
-		this.$.foldersBtn.setShowing(!use);
-		this.$.swapBtn.setShowing(use);
+		// A phone's bar has no room for Swap as well as Folders; the app menu has it.
+		this.$.swapBtn.setShowing(use && !this.compact);
+		this.$.swapItem.setShowing(use);
 		this.$.commanderItem.setCaption(this.commander ? "One Panel" : "Two Panels");
 		this.$.panelsBtn.setCaption(this.commander ? "One Panel" : "Two Panels");
 		// A phone's bar has no room for the button; the app menu has the same choice.
@@ -1154,7 +1154,7 @@ enyo.kind({
 			this.closeEditor(this, this.$.editor.isChanged());
 		} else if (this.$.files.selecting) {
 			this.doneSelecting();
-		} else if (this.compact && !this.inCommander) {
+		} else if (this.compact) {
 			// On a phone, back goes to the folders, and from there back to the files.
 			this.showTree(!this.treeShown);
 		} else if (this.backs.length) {
@@ -1512,6 +1512,16 @@ enyo.kind({
 	toggleTree: function() {
 		if (this.compact) {
 			this.showTree(!this.treeShown);
+			return;
+		}
+		if (this.inCommander) {
+			// Beside the two panels, for now: how one panel is kept is not changed.
+			this.treeInPanels = !this.treeInPanels;
+			this.$.tree.setShowing(this.treeInPanels);
+			if (this.treeInPanels) {
+				this.$.tree.reveal(this.path);
+			}
+			this.resized();
 			return;
 		}
 		this.treeShown = !this.treeShown;

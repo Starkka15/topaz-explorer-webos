@@ -16,7 +16,8 @@ and a tappable path across the top. It reaches the whole system, not only the US
 - Show or hide hidden files.
 - Two panels, Total Commander style, from the toolbar or the app menu: each has its own folder,
   and copy and move go to the other one. They are side by side on a screen lying down and one
-  above the other on one standing up.
+  above the other on one standing up. Folders brings up the places (the device, System, clouds,
+  network, favorites) to open one in the active panel.
 
 **Working with files**
 - Tap to open, hold to select, then tap to add to the selection.
